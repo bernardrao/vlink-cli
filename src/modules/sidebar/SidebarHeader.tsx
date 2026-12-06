@@ -1,4 +1,4 @@
-import { FolderPlus, Plus, RefreshCw, Search, X, PanelLeftClose } from 'lucide-react';
+import { FolderPlus, Maximize2, Minimize2, Plus, RefreshCw, Search, X, PanelLeftClose } from 'lucide-react';
 import type { TFunction } from 'i18next';
 
 import { Button, Input } from '@/shared/ui';
@@ -7,6 +7,7 @@ import { IS_PLATFORM } from '@/shared/utils';
 import type { SidebarSearchMode } from '@/shared/types';
 import GitHubStarBadge from '@/modules/sidebar/GitHubStarBadge';
 import SidebarModeTabs from '@/modules/sidebar/SidebarModeTabs';
+import { useFullscreen } from '@/modules/sidebar/hooks/useFullscreen';
 
 const MOD_KEY =
   typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
@@ -70,6 +71,11 @@ export default function SidebarHeader({
   onCollapseSidebar,
   t,
 }: SidebarHeaderProps) {
+  const { isSupported: isFullscreenSupported, isFullscreen, toggleFullscreen } = useFullscreen();
+  const FullscreenIcon = isFullscreen ? Minimize2 : Maximize2;
+  const fullscreenLabel = isFullscreen
+    ? t('actions.exitFullscreen', { defaultValue: 'Exit fullscreen' })
+    : t('actions.enterFullscreen', { defaultValue: 'Fullscreen' });
   const showSearchTools = (projectsCount > 0 || runningSessionsCount > 0 || archivedSessionsCount > 0 || isArchivedSessionsLoading) && !isLoading;
   const searchPlaceholder = searchMode === 'conversations'
     ? t('search.conversationsPlaceholder')
@@ -201,6 +207,18 @@ export default function SidebarHeader({
           )}
 
           <div className="flex flex-shrink-0 gap-1.5">
+            {/* Fullscreen hides the mobile browser's address bar for a bigger page. */}
+            {isFullscreenSupported && (
+              <button
+                className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted/50 transition-all active:scale-95"
+                onClick={() => void toggleFullscreen()}
+                aria-pressed={isFullscreen}
+                aria-label={fullscreenLabel}
+                title={fullscreenLabel}
+              >
+                <FullscreenIcon className="h-4 w-4 text-muted-foreground" />
+              </button>
+            )}
             <button
               className="flex h-8 w-8 items-center justify-center rounded-lg bg-muted/50 transition-all active:scale-95"
               onClick={onRefresh}

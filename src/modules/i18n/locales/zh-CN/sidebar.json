@@ -86,7 +86,9 @@
     "rename": "重命名",
     "joinCommunity": "加入社区",
     "reportIssue": "报告问题",
-    "starOnGithub": "在GitHub上加星"
+    "starOnGithub": "在GitHub上加星",
+    "enterFullscreen": "全屏",
+    "exitFullscreen": "退出全屏"
   },
   "branding": {
     "openSource": "开源"
