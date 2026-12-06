@@ -10,6 +10,10 @@ import { ServerInstaller } from './serverInstaller.js';
 const DEFAULT_PORT = 3001;
 const HOST = '127.0.0.1';
 const DISPLAY_HOST = 'localhost';
+// The local server listens on every interface (0.0.0.0) unless the user turns
+// "Allow LAN access" off, so phones and other machines on the network can reach
+// it out of the box. Turning it off binds it to 127.0.0.1 only.
+const DEFAULT_EXPOSE_LOCAL_SERVER_ON_NETWORK = true;
 const HEALTH_TIMEOUT_MS = 1000;
 const SERVER_START_TIMEOUT_MS = 30000;
 const MAX_STARTUP_LOG_LINES = 300;
@@ -258,7 +262,7 @@ export class LocalServerController {
     this.startupLogs = [];
     this.desktopSettings = {
       keepLocalServerRunning: false,
-      exposeLocalServerOnNetwork: false,
+      exposeLocalServerOnNetwork: DEFAULT_EXPOSE_LOCAL_SERVER_ON_NETWORK,
       themeMode: 'system',
     };
   }
@@ -332,13 +336,17 @@ export class LocalServerController {
       const stored = JSON.parse(raw);
       this.desktopSettings = {
         keepLocalServerRunning: Boolean(stored.keepLocalServerRunning),
-        exposeLocalServerOnNetwork: Boolean(stored.exposeLocalServerOnNetwork),
+        // A settings file from before the key existed takes the default; an
+        // explicit false someone saved stays false.
+        exposeLocalServerOnNetwork: typeof stored.exposeLocalServerOnNetwork === 'boolean'
+          ? stored.exposeLocalServerOnNetwork
+          : DEFAULT_EXPOSE_LOCAL_SERVER_ON_NETWORK,
         themeMode: stored.themeMode === 'light' || stored.themeMode === 'dark' ? stored.themeMode : 'system',
       };
     } catch {
       this.desktopSettings = {
         keepLocalServerRunning: false,
-        exposeLocalServerOnNetwork: false,
+        exposeLocalServerOnNetwork: DEFAULT_EXPOSE_LOCAL_SERVER_ON_NETWORK,
         themeMode: 'system',
       };
     }
