@@ -884,13 +884,38 @@ export type BackgroundSendPrompt = {
   work: string[];
 };
 
-/** Viewport-relative placement box (right/bottom offsets plus max height and width) computed for a composer popover so the model and permission menus stay inside the window. */
+/**
+ * One claude.ai plan rate-limit window (5-hour or 7-day) as the server reads it
+ * from the Claude CLI. `utilization` is the share used, 0-100; `resetsAt` is an
+ * ISO 8601 time, or null when the usage endpoint did not give one.
+ */
+export type ClaudePlanUsageWindow = {
+  utilization: number;
+  resetsAt: string | null;
+};
+
+/**
+ * The account's Claude plan usage, the 5h / 7d readings of the CLI status line.
+ * Sent by the server as a `plan_usage` status after Claude turns; it belongs to
+ * the account, not a session, so the chat keeps it across session switches. A
+ * window is null when the endpoint left it out.
+ */
+export type ClaudePlanUsage = {
+  fiveHour: ClaudePlanUsageWindow | null;
+  sevenDay: ClaudePlanUsageWindow | null;
+};
+
+/**
+ * Viewport-relative placement box (a bottom offset, one horizontal offset, plus
+ * max height and width) computed for a composer popover so its menus stay inside
+ * the window. Menus on the right of the composer anchor by `right`; the phone
+ * tools menus on its left anchor by `left` so they grow away from the edge.
+ */
 export type ComposerMenuAnchor = {
-  right: number;
   bottom: number;
   maxHeight: number;
   maxWidth: number;
-};
+} & ({ right: number; left?: undefined } | { left: number; right?: undefined });
 
 /** One selectable slash command — built-in, user-defined or skill-backed — as listed in the chat composer's command menu and executed when the user picks it. */
 export type SlashCommand = {

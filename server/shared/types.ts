@@ -845,9 +845,14 @@ export type ProviderRuntimeContext = {
   // 0.3.311): no caller here reads the resolved value, and widening it keeps
   // this structural type assignable from both the real `query()` (whose
   // return type is the SDK's own `Query`) and a test's scripted stand-in.
+  //
+  // The usage reader is optional for the same reason: it is experimental in the
+  // SDK, and scripted stand-ins do not provide it. The Claude runtime calls it
+  // for the plan's 5-hour and 7-day usage shown in the composer.
   createQuery?: (input: { prompt: AsyncIterable<unknown>; options: AnyRecord }) => AsyncIterable<unknown> & {
     interrupt(): Promise<unknown>;
     stopTask?(taskId: string): Promise<void>;
+    usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET?(opts?: { skipBehaviors?: boolean }): Promise<unknown>;
   };
 };
 

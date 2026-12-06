@@ -22,7 +22,7 @@ type WorkspaceHeaderProps = {
   onRenameSession: (sessionId: string, summary: string) => Promise<boolean>;
 };
 
-/** Rendered by WorkspaceMain to show the workspace title and chat connection status alongside the scrollable tab bar. */
+/** Rendered by WorkspaceMain to show the workspace title and chat connection status alongside the tabs: a scrollable bar on desktop, a dropdown on mobile. */
 export default function WorkspaceHeader({
   activeTab,
   setActiveTab,
@@ -57,7 +57,8 @@ export default function WorkspaceHeader({
     if (el.firstElementChild) observer.observe(el.firstElementChild);
 
     return () => observer.disconnect();
-  }, [updateScrollState]);
+    // isMobile: the strip only mounts in the desktop layout, so re-attach when it appears.
+  }, [isMobile, updateScrollState]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -77,7 +78,7 @@ export default function WorkspaceHeader({
 
     el.addEventListener('wheel', handleWheel, { passive: false });
     return () => el.removeEventListener('wheel', handleWheel);
-  }, []);
+  }, [isMobile]);
 
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
@@ -87,7 +88,7 @@ export default function WorkspaceHeader({
     });
 
     return () => window.cancelAnimationFrame(frame);
-  }, [activeTab, updateScrollState]);
+  }, [activeTab, isMobile, updateScrollState]);
 
   const scrollTabs = (direction: -1 | 1) => {
     const el = scrollRef.current;
@@ -95,11 +96,39 @@ export default function WorkspaceHeader({
     el.scrollBy({ left: direction * Math.max(180, el.clientWidth * 0.65), behavior: 'smooth' });
   };
 
+  // On a phone the tab strip took a second header row; it collapses into a
+  // dropdown at the right of the title row instead, giving the content that height.
+  if (isMobile) {
+    return (
+      // relative z-30: the header's backdrop blur makes it a stacking context, and
+      // the dropdown has to paint over the positioned controls in the content below.
+      <header className="pwa-header-safe relative z-30 flex-shrink-0 border-b border-border/60 bg-background/95 px-3 py-1.5 backdrop-blur-sm">
+        <div className="flex min-w-0 items-center gap-2">
+          <MobileMenuButton onMenuClick={onMenuClick} />
+          <WorkspaceTitle
+            activeTab={activeTab}
+            selectedProject={selectedProject}
+            selectedSession={selectedSession}
+            shouldShowTasksTab={shouldShowTasksTab}
+            onRenameSession={onRenameSession}
+          />
+          <WorkspaceConnectionStatus />
+          <WorkspaceTabs
+            activeTab={activeTab}
+            setActiveTab={setActiveTab}
+            shouldShowTasksTab={shouldShowTasksTab}
+            shouldShowBrowserTab={shouldShowBrowserTab}
+            layout="menu"
+          />
+        </div>
+      </header>
+    );
+  }
+
   return (
     <header className="pwa-header-safe flex-shrink-0 border-b border-border/60 bg-background/95 px-3 py-1.5 backdrop-blur-sm sm:px-4 sm:py-2">
       <div className="flex min-w-0 flex-col gap-1.5 sm:flex-row sm:items-center sm:gap-3">
         <div className="flex min-w-0 items-center gap-2 sm:max-w-[min(34%,24rem)] sm:flex-[1_1_18rem]">
-          {isMobile && <MobileMenuButton onMenuClick={onMenuClick} />}
           <WorkspaceTitle
             activeTab={activeTab}
             selectedProject={selectedProject}

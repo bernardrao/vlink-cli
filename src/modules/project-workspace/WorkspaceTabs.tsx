@@ -1,11 +1,11 @@
-import { MessageSquare, Terminal, Folder, GitBranch, ClipboardCheck, MonitorPlay, type LucideIcon } from 'lucide-react';
-import { Fragment } from 'react';
+import { Check, ChevronDown, MessageSquare, Terminal, Folder, GitBranch, ClipboardCheck, MonitorPlay, type LucideIcon } from 'lucide-react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import type { Dispatch, KeyboardEvent, SetStateAction } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Tooltip, PillBar, Pill } from '@/shared/ui';
 import type { AppTab } from '@/shared/types';
-import { getLocalizedPluginText } from '@/shared/utils';
+import { cn, getLocalizedPluginText } from '@/shared/utils';
 import { usePlugins, PluginIcon } from '@/modules/plugins';
 
 type WorkspaceTabsProps = {
@@ -13,6 +13,11 @@ type WorkspaceTabsProps = {
   setActiveTab: Dispatch<SetStateAction<AppTab>>;
   shouldShowTasksTab: boolean;
   shouldShowBrowserTab: boolean;
+  /**
+   * `bar` is the scrollable pill strip; `menu` collapses the tabs into one
+   * trigger that opens a dropdown, so on a phone they fit on the title row.
+   */
+  layout?: 'bar' | 'menu';
 };
 
 type BuiltInTab = {
@@ -53,12 +58,158 @@ const TASKS_TAB: BuiltInTab = {
   icon: ClipboardCheck,
 };
 
-/** Rendered by WorkspaceHeader to show the built-in workspace tabs plus any enabled plugin tabs. */
+function TabIcon({ tab, className, strokeWidth }: { tab: TabDefinition; className: string; strokeWidth?: number }) {
+  if (tab.kind === 'builtin') {
+    return <tab.icon className={className} strokeWidth={strokeWidth} />;
+  }
+  return (
+    <PluginIcon
+      pluginName={tab.pluginName}
+      iconFile={tab.iconFile}
+      className={cn('flex items-center justify-center [&>svg]:h-full [&>svg]:w-full', className)}
+    />
+  );
+}
+
+type WorkspaceTabsMenuProps = {
+  tabs: TabDefinition[];
+  builtInTabCount: number;
+  activeTab: AppTab;
+  setActiveTab: Dispatch<SetStateAction<AppTab>>;
+  getLabel: (tab: TabDefinition) => string;
+  menuLabel: string;
+};
+
+/** The phone layout: one trigger showing the active tab's icon, opening a dropdown of every tab. */
+function WorkspaceTabsMenu({
+  tabs,
+  builtInTabCount,
+  activeTab,
+  setActiveTab,
+  getLabel,
+  menuLabel,
+}: WorkspaceTabsMenuProps) {
+  const [isOpen, setIsOpen] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const menuId = useId();
+  const activeDefinition = tabs.find((tab) => tab.id === activeTab) ?? tabs[0];
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    // pointerdown rather than click so a tap outside closes the menu before it
+    // lands on whatever sits underneath (e.g. a message action in the chat).
+    const closeOnOutsidePointer = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setIsOpen(false);
+    };
+    const closeOnEscape = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    document.addEventListener('pointerdown', closeOnOutsidePointer);
+    document.addEventListener('keydown', closeOnEscape);
+    // Start keyboard users on the active tab, matching the bar's roving focus.
+    menuRef.current?.querySelector<HTMLButtonElement>('[aria-checked="true"]')?.focus({ preventScroll: true });
+
+    return () => {
+      document.removeEventListener('pointerdown', closeOnOutsidePointer);
+      document.removeEventListener('keydown', closeOnEscape);
+    };
+  }, [isOpen]);
+
+  const selectTab = (tabId: AppTab) => {
+    setActiveTab(tabId);
+    setIsOpen(false);
+  };
+
+  const handleItemKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    const items = Array.from(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? []);
+    const currentIndex = items.indexOf(event.currentTarget);
+    let nextIndex: number;
+
+    if (event.key === 'ArrowDown') nextIndex = (currentIndex + 1) % items.length;
+    else if (event.key === 'ArrowUp') nextIndex = (currentIndex - 1 + items.length) % items.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = items.length - 1;
+    else return;
+
+    event.preventDefault();
+    items[nextIndex]?.focus();
+  };
+
+  if (!activeDefinition) return null;
+
+  return (
+    <div ref={rootRef} className="relative flex-shrink-0">
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={() => setIsOpen((open) => !open)}
+        aria-label={`${menuLabel}: ${getLabel(activeDefinition)}`}
+        aria-haspopup="menu"
+        aria-expanded={isOpen}
+        aria-controls={isOpen ? menuId : undefined}
+        className={cn(
+          'flex h-9 touch-manipulation items-center gap-1 rounded-lg border border-border/50 bg-muted/50 px-2.5 text-foreground outline-none transition-colors',
+          'hover:bg-accent/60 active:bg-accent focus-visible:ring-2 focus-visible:ring-primary/60',
+          isOpen && 'bg-accent',
+        )}
+      >
+        <TabIcon tab={activeDefinition} className="h-4 w-4 shrink-0" strokeWidth={2.2} />
+        <ChevronDown className={cn('h-3.5 w-3.5 shrink-0 text-muted-foreground transition-transform', isOpen && 'rotate-180')} />
+      </button>
+
+      {isOpen && (
+        <div
+          ref={menuRef}
+          id={menuId}
+          role="menu"
+          aria-label={menuLabel}
+          data-escape-layer
+          className="animate-in fade-in-0 zoom-in-95 absolute right-0 top-full z-50 mt-1.5 max-h-[70vh] min-w-44 overflow-y-auto rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+        >
+          {tabs.map((tab, index) => {
+            const isActive = tab.id === activeTab;
+            return (
+              <Fragment key={`${tab.id}-${index}`}>
+                {index === builtInTabCount && index > 0 && <div className="mx-2 my-1 h-px bg-border" />}
+                <button
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={isActive}
+                  onClick={() => selectTab(tab.id)}
+                  onKeyDown={handleItemKeyDown}
+                  className={cn(
+                    'flex w-full touch-manipulation items-center gap-3 rounded-md px-3 py-2.5 text-left text-sm outline-none transition-colors',
+                    'hover:bg-accent focus-visible:bg-accent',
+                    isActive ? 'font-medium text-foreground' : 'text-muted-foreground',
+                  )}
+                >
+                  <TabIcon tab={tab} className="h-4 w-4 shrink-0" strokeWidth={isActive ? 2.2 : 1.8} />
+                  <span className="min-w-0 flex-1 truncate">{getLabel(tab)}</span>
+                  {isActive && <Check className="h-4 w-4 shrink-0 text-primary" />}
+                </button>
+              </Fragment>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Rendered by WorkspaceHeader to show the built-in workspace tabs plus any enabled plugin tabs, as a pill bar or (on phones) a dropdown menu. */
 export default function WorkspaceTabs({
   activeTab,
   setActiveTab,
   shouldShowTasksTab,
   shouldShowBrowserTab,
+  layout = 'bar',
 }: WorkspaceTabsProps) {
   const { t, i18n } = useTranslation(['common', 'settings']);
   const { plugins } = usePlugins();
@@ -80,6 +231,21 @@ export default function WorkspaceTabs({
     }));
 
   const tabs: TabDefinition[] = [...builtInTabs, ...pluginTabs];
+  const getLabel = (tab: TabDefinition) => (tab.kind === 'builtin' ? t(tab.labelKey) : tab.label);
+  const menuLabel = t('tabs.views', { defaultValue: 'Workspace views' });
+
+  if (layout === 'menu') {
+    return (
+      <WorkspaceTabsMenu
+        tabs={tabs}
+        builtInTabCount={builtInTabs.length}
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        getLabel={getLabel}
+        menuLabel={menuLabel}
+      />
+    );
+  }
 
   const handleTabKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
     const tabList = event.currentTarget.closest('[role="tablist"]');
@@ -103,12 +269,12 @@ export default function WorkspaceTabs({
   return (
     <PillBar
       role="tablist"
-      aria-label={t('tabs.views', { defaultValue: 'Workspace views' })}
+      aria-label={menuLabel}
       className="min-w-max border border-border/40 bg-muted/50 shadow-inner shadow-black/[0.025] dark:shadow-black/10"
     >
       {tabs.map((tab, index) => {
         const isActive = tab.id === activeTab;
-        const displayLabel = tab.kind === 'builtin' ? t(tab.labelKey) : tab.label;
+        const displayLabel = getLabel(tab);
 
         return (
           <Fragment key={`${tab.id}-${index}`}>
@@ -126,15 +292,7 @@ export default function WorkspaceTabs({
                 onKeyDown={handleTabKeyDown}
                 className="h-8 max-w-44 px-2.5 py-[5px]"
               >
-                {tab.kind === 'builtin' ? (
-                  <tab.icon className="h-3.5 w-3.5 shrink-0" strokeWidth={isActive ? 2.2 : 1.8} />
-                ) : (
-                  <PluginIcon
-                    pluginName={tab.pluginName}
-                    iconFile={tab.iconFile}
-                    className="flex h-3.5 w-3.5 shrink-0 items-center justify-center [&>svg]:h-full [&>svg]:w-full"
-                  />
-                )}
+                <TabIcon tab={tab} className="h-3.5 w-3.5 shrink-0" strokeWidth={isActive ? 2.2 : 1.8} />
                 <span className={`${isActive ? 'inline max-w-28' : 'hidden'} truncate sm:max-w-36 lg:inline`}>
                   {displayLabel}
                 </span>

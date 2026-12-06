@@ -819,6 +819,96 @@ function extractCumulativeTokenBudget(rawMessage: unknown, reportedContextWindow
   };
 }
 
+/** One claude.ai plan rate-limit window as the composer shows it. */
+type ClaudePlanUsageWindow = {
+  /** Share of the window used, 0-100. */
+  utilization: number;
+  /** ISO 8601 time the window resets, or null when the endpoint did not say. */
+  resetsAt: string | null;
+};
+
+/** The 5-hour and 7-day plan windows, each null when the endpoint left it out. */
+type ClaudePlanUsage = {
+  fiveHour: ClaudePlanUsageWindow | null;
+  sevenDay: ClaudePlanUsageWindow | null;
+};
+
+function readPlanUsageWindow(rawWindow: unknown): ClaudePlanUsageWindow | null {
+  if (!rawWindow || typeof rawWindow !== 'object') {
+    return null;
+  }
+  const window = rawWindow as AnyRecord;
+  if (typeof window.utilization !== 'number' || !Number.isFinite(window.utilization)) {
+    return null;
+  }
+  return {
+    utilization: Math.max(0, Math.min(100, window.utilization)),
+    resetsAt: typeof window.resets_at === 'string' ? window.resets_at : null,
+  };
+}
+
+/**
+ * Reads the 5-hour and 7-day windows out of the SDK's `/usage` answer. Null
+ * when plan limits do not apply (API key, Bedrock, Vertex) or the answer has
+ * neither window, so the composer shows nothing rather than a 0%.
+ */
+function extractClaudePlanUsage(usageResponse: unknown): ClaudePlanUsage | null {
+  if (!usageResponse || typeof usageResponse !== 'object') {
+    return null;
+  }
+  const response = usageResponse as AnyRecord;
+  if (response.rate_limits_available !== true || !response.rate_limits || typeof response.rate_limits !== 'object') {
+    return null;
+  }
+  const fiveHour = readPlanUsageWindow(response.rate_limits.five_hour);
+  const sevenDay = readPlanUsageWindow(response.rate_limits.seven_day);
+  return fiveHour || sevenDay ? { fiveHour, sevenDay } : null;
+}
+
+// The usage call reaches the claude.ai usage endpoint, and a turn asks at both
+// its start and its end; a short turn needs no second reading that soon.
+const PLAN_USAGE_MIN_INTERVAL_MS = 20 * 1000;
+const PLAN_USAGE_TIMEOUT_MS = 10 * 1000;
+// Plan limits are per account, not per session, so one clock serves every run.
+let lastPlanUsageRequestAt = 0;
+
+/**
+ * Asks the running CLI for the plan's 5-hour and 7-day usage and hands any
+ * reading to `onReading`. Best effort throughout: the SDK marks this call
+ * experimental, so a build without it, a closed process, a timeout or an
+ * unparseable answer all just mean no reading this time.
+ */
+function requestClaudePlanUsage(instance: ClaudeQuery, onReading: (planUsage: ClaudePlanUsage) => void) {
+  const readUsage = instance.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET;
+  const now = Date.now();
+  if (typeof readUsage !== 'function' || now - lastPlanUsageRequestAt < PLAN_USAGE_MIN_INTERVAL_MS) {
+    return;
+  }
+  lastPlanUsageRequestAt = now;
+
+  let timeout: NodeJS.Timeout | null = null;
+  const timedOut = new Promise<null>((resolve) => {
+    timeout = setTimeout(() => resolve(null), PLAN_USAGE_TIMEOUT_MS);
+    timeout.unref?.();
+  });
+
+  void Promise.race([readUsage.call(instance, { skipBehaviors: true }), timedOut])
+    .then((usageResponse) => {
+      const planUsage = extractClaudePlanUsage(usageResponse);
+      if (planUsage) {
+        onReading(planUsage);
+      }
+    })
+    .catch((error: unknown) => {
+      console.warn('[Claude SDK] Plan usage reading failed:', error instanceof Error ? error.message : error);
+    })
+    .finally(() => {
+      if (timeout) {
+        clearTimeout(timeout);
+      }
+    });
+}
+
 // Tool calls that leave work running past the end of a turn. Bash and Agent only
 // count when they are backgrounded; the rest defer or watch work by nature.
 // Workflow belongs here rather than in a branch of its own: its input schema has
@@ -1648,6 +1738,14 @@ async function queryClaudeSDK(
         // session_id already captured
       }
 
+      // Plan usage is read at each turn's start, while the CLI is certain to be
+      // listening, and again at its end for a reading that includes the turn.
+      if ((message.type === 'system' && message.subtype === 'init') || message.type === 'result') {
+        requestClaudePlanUsage(queryInstance, (planUsage) => {
+          ws.send(createNormalizedMessage({ kind: 'status', text: 'plan_usage', planUsage, sessionId: capturedSessionId || sessionId || null, provider: 'claude' }));
+        });
+      }
+
       // The follow-up turn for unread steered messages has started; its own
       // `result` ends the run.
       if (steerFollowUpTimer && message.type === 'system' && message.subtype === 'init') {
@@ -2236,5 +2334,6 @@ export {
   getPendingApprovalsForSession,
   reconnectSessionWriter,
   extractTokenBudget,
-  extractCumulativeTokenBudget
+  extractCumulativeTokenBudget,
+  extractClaudePlanUsage
 };

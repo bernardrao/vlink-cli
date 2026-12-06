@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { Dispatch, MutableRefObject, SetStateAction } from 'react';
 
-import type { ServerEvent,MarkSessionIdle,MarkSessionProcessing,PendingPermissionRequest,ProjectSession,LLMProvider,NormalizedMessage,GetSessionActivity,MarkSessionBackground,SideQuestionEvent,SteerOutcome } from '@/shared/types';
+import type { ServerEvent,MarkSessionIdle,MarkSessionProcessing,PendingPermissionRequest,ProjectSession,LLMProvider,NormalizedMessage,GetSessionActivity,MarkSessionBackground,SideQuestionEvent,SteerOutcome,ClaudePlanUsage } from '@/shared/types';
 import { showCompletionTitleIndicator } from '@/modules/chat/utils/pageTitleNotification';
 import { playSessionNotification } from '@/shared/spokenSessionNames';
 import type { SessionStore } from '@/modules/chat/hooks/useSessionStore';
@@ -24,6 +24,8 @@ type UseChatRealtimeHandlersArgs = {
   selectedSession: ProjectSession | null;
   currentSessionId: string | null;
   setTokenBudget: (budget: Record<string, unknown> | null) => void;
+  /** Receives the account's Claude plan usage; any session's reading applies, since the limits are per account. */
+  setPlanUsage?: (planUsage: ClaudePlanUsage) => void;
   pendingPermissionRequests: PendingPermissionRequest[];
   setPendingPermissionRequests: Dispatch<SetStateAction<PendingPermissionRequest[]>>;
   streamTimerRef: MutableRefObject<number | null>;
@@ -73,6 +75,7 @@ export function useChatRealtimeHandlers({
   selectedSession,
   currentSessionId,
   setTokenBudget,
+  setPlanUsage,
   pendingPermissionRequests,
   setPendingPermissionRequests,
   streamTimerRef,
@@ -436,6 +439,12 @@ export function useChatRealtimeHandlers({
             if (sid === activeViewSessionId) {
               setTokenBudget(msg.tokenBudget as Record<string, unknown>);
             }
+          } else if (msg.text === 'plan_usage') {
+            // Never a processing status: falling through would show it as the
+            // session's activity text.
+            if (msg.planUsage && typeof msg.planUsage === 'object') {
+              setPlanUsage?.(msg.planUsage as ClaudePlanUsage);
+            }
           } else if (msg.text && sid) {
             onSessionProcessing?.(sid, {
               statusText: msg.text as string,
@@ -481,6 +490,7 @@ export function useChatRealtimeHandlers({
     selectedSession,
     currentSessionId,
     setTokenBudget,
+    setPlanUsage,
     pendingPermissionRequests,
     setPendingPermissionRequests,
     streamTimerRef,

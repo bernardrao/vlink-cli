@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ArrowDownIcon } from 'lucide-react';
 
@@ -11,6 +11,7 @@ import { TranscriptSessionContext } from '@/modules/chat/context/TranscriptSessi
 import { api } from '@/shared/api';
 import type {
   ChatMessage,
+  ClaudePlanUsage,
   LLMProvider,
   Project,
   ProjectSession,
@@ -97,6 +98,11 @@ function ChatInterface({
   // on every sequenced frame, read whenever a `chat.subscribe` is sent so the
   // server replays only the events this client actually missed.
   const lastSeqRef = useRef(new Map<string, number>());
+
+  // The account's latest Claude 5h / 7d plan usage for the composer's usage
+  // popover. Kept here rather than with the token budget: it belongs to the
+  // account, so a session switch must not clear it.
+  const [planUsage, setPlanUsage] = useState<ClaudePlanUsage | null>(null);
 
   const resetStreamingState = useCallback(() => {
     if (streamTimerRef.current) {
@@ -361,6 +367,7 @@ function ChatInterface({
     selectedSession,
     currentSessionId,
     setTokenBudget,
+    setPlanUsage,
     pendingPermissionRequests,
     setPendingPermissionRequests,
     streamTimerRef,
@@ -614,6 +621,8 @@ function ChatInterface({
           tokenBudget={tokenBudget}
           onShowTokenUsage={showCostModal}
           onClearContext={supportsContextClearing && (currentSessionId || selectedSession?.id) ? handleClearContextClick : undefined}
+          showUsageMenu={provider === 'claude'}
+          planUsage={planUsage}
           isEditingSentMessage={Boolean(editingAnchorId)}
           onCancelEditMessage={cancelEditMessage}
           scheduledMessages={scheduledMessages}

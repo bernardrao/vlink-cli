@@ -1,10 +1,24 @@
-import { memo } from 'react';
-import { ActivityIcon } from 'lucide-react';
+import { memo, useCallback, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ActivityIcon, ChevronRight } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
+
+import type { ClaudePlanUsage, ClaudePlanUsageWindow } from '@/shared/types';
+import { cn } from '@/shared/utils';
+import { useComposerMenuAnchor } from '@/modules/chat/hooks/useComposerMenuAnchor';
+import { ComposerMenuHeading, ComposerMenuItem, ComposerMenuSeparator, ComposerMenuSurface } from '@/modules/chat/composer/ComposerMenuPrimitives';
 
 type TokenUsageSummaryProps = {
   usage: Record<string, unknown> | null;
   onClick?: () => void;
+  /**
+   * `button` shows the token count and opens the breakdown directly; `menu` is
+   * the phone layout: a compact percentage that opens a popover of usage rows,
+   * with the breakdown one row away.
+   */
+  layout?: 'button' | 'menu';
+  /** The account's Claude 5h / 7d plan usage, listed under the context row in the `menu` layout. */
+  planUsage?: ClaudePlanUsage | null;
 };
 
 const formatTokenCount = (value: number) => {
@@ -33,11 +47,185 @@ const readUsageNumber = (value: unknown) => {
   return Number.isFinite(parsed) ? parsed : 0;
 };
 
+// Same bands as the CLI status line: green while there is plenty of room,
+// orange past a fifth of the window, red past half.
+const getUsageToneClass = (percent: number) => {
+  if (percent > 50) return 'text-red-600 dark:text-red-400';
+  if (percent > 20) return 'text-orange-600 dark:text-orange-400';
+  return 'text-green-600 dark:text-green-400';
+};
+
+// Shown in place of a reading that has not arrived yet.
+const PENDING_VALUE = '…';
+
+const FIVE_HOUR_WINDOW_MS = 5 * 60 * 60 * 1000;
+const SEVEN_DAY_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** How far through its window a plan limit is, 0-100, or null without a reset time. */
+const getWindowElapsedPercent = (window: ClaudePlanUsageWindow, windowMs: number, now: number) => {
+  const resetsAtMs = window.resetsAt ? Date.parse(window.resetsAt) : Number.NaN;
+  if (!Number.isFinite(resetsAtMs)) return null;
+  const elapsedMs = windowMs - Math.max(0, resetsAtMs - now);
+  return Math.max(0, Math.min(100, (elapsedMs / windowMs) * 100));
+};
+
+// As in the CLI status line, a plan limit is judged against how much of its
+// window has passed: ahead of the clock is orange, half again ahead is red.
+const getPlanUsageToneClass = (utilization: number, elapsedPercent: number | null) => {
+  if (elapsedPercent === null) return 'text-foreground';
+  const pace = Math.max(elapsedPercent, 0.01);
+  if (utilization > 1.5 * pace) return 'text-red-600 dark:text-red-400';
+  if (utilization > pace) return 'text-orange-600 dark:text-orange-400';
+  return 'text-green-600 dark:text-green-400';
+};
+
+type UsageRowProps = {
+  label: string;
+  value: string;
+  valueClassName: string;
+  detail: string;
+};
+
+function UsageRow({ label, value, valueClassName, detail }: UsageRowProps) {
+  return (
+    <div className="flex items-baseline gap-3 px-2.5 py-1.5 text-sm">
+      <span className="min-w-0 flex-1 text-foreground/90">{label}</span>
+      <span className={cn('font-medium tabular-nums', valueClassName)}>{value}</span>
+      <span className="min-w-16 text-right text-xs tabular-nums text-muted-foreground">{detail}</span>
+    </div>
+  );
+}
+
+type TokenUsageMenuProps = {
+  usedTokens: number;
+  totalTokens: number;
+  onShowDetails?: () => void;
+  planUsage: ClaudePlanUsage | null;
+};
+
+/** The phone layout of TokenUsageSummary: a compact context percentage that opens a popover of usage rows. */
+function TokenUsageMenu({ usedTokens, totalTokens, onShowDetails, planUsage }: TokenUsageMenuProps) {
+  const { t } = useTranslation('chat');
+  // Whether the usage popover is showing; the trigger toggles it.
+  const [isOpen, setIsOpen] = useState(false);
+  // When the popover opened: the plan rows' pace colours and elapsed share are
+  // measured against it, which keeps the clock read out of render.
+  const [openedAt, setOpenedAt] = useState(0);
+  const close = useCallback(() => setIsOpen(false), []);
+  const { triggerRef, menuRef, anchor, updateAnchor } = useComposerMenuAnchor(isOpen, close, 16 * 16, 'left');
+
+  // "…" means waiting for a reading rather than a number: nothing has been
+  // reported yet, or the usage runs past the total, which happens when the
+  // server is still measuring against its 160K fallback because the model's
+  // real window only arrives with a turn's result (Opus 5.5 holds far more).
+  const isContextPending = usedTokens <= 0 || totalTokens <= 0 || usedTokens > totalTokens;
+  const contextPercent = isContextPending ? null : (usedTokens / totalTokens) * 100;
+  const contextValue = contextPercent === null ? PENDING_VALUE : `${Math.round(contextPercent)}%`;
+  const contextToneClass = contextPercent === null ? 'text-muted-foreground' : getUsageToneClass(contextPercent);
+  const ariaLabel = t('misc.showTokenUsage');
+
+  return (
+    <>
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={() => {
+          updateAnchor();
+          setOpenedAt(Date.now());
+          setIsOpen((current) => !current);
+        }}
+        className={cn(
+          'inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-border/70 bg-background/70 px-2 text-xs shadow-sm transition-colors hover:border-primary/25',
+          isOpen && 'border-primary/25 bg-accent',
+        )}
+        aria-haspopup="menu"
+        aria-expanded={isOpen}
+        aria-label={ariaLabel}
+        title={t('misc.tokensUsed', { count: usedTokens })}
+      >
+        <span className="text-muted-foreground">{t('composer.usage.contextShort', { defaultValue: 'ctx' })}</span>
+        <span className={cn('font-medium tabular-nums', contextToneClass)}>{contextValue}</span>
+      </button>
+
+      {isOpen && anchor && createPortal(
+        <ComposerMenuSurface anchor={anchor} menuRef={menuRef} ariaLabel={ariaLabel}>
+          <ComposerMenuHeading>{t('composer.usage.heading', { defaultValue: 'Usage' })}</ComposerMenuHeading>
+          <UsageRow
+            label={t('composer.usage.context', { defaultValue: 'Context' })}
+            value={contextValue}
+            valueClassName={contextToneClass}
+            detail={isContextPending
+              ? (usedTokens > 0 ? formatTokenCount(usedTokens) : '')
+              : `${formatTokenCount(usedTokens)} / ${formatTokenCount(totalTokens)}`}
+          />
+          {/* Until the first Claude turn reports the plan usage, both rows wait. */}
+          {!planUsage && (
+            <>
+              <UsageRow label={t('composer.usage.fiveHour', { defaultValue: '5-hour limit' })} value={PENDING_VALUE} valueClassName="text-muted-foreground" detail="" />
+              <UsageRow label={t('composer.usage.sevenDay', { defaultValue: '7-day limit' })} value={PENDING_VALUE} valueClassName="text-muted-foreground" detail="" />
+            </>
+          )}
+          {planUsage?.fiveHour && (() => {
+            const window = planUsage.fiveHour;
+            const resetsAt = window.resetsAt ? new Date(window.resetsAt) : null;
+            return (
+              <UsageRow
+                label={t('composer.usage.fiveHour', { defaultValue: '5-hour limit' })}
+                value={`${Math.round(window.utilization)}%`}
+                valueClassName={getPlanUsageToneClass(window.utilization, getWindowElapsedPercent(window, FIVE_HOUR_WINDOW_MS, openedAt))}
+                // The 5-hour window is short enough that its reset time reads better than a share.
+                detail={resetsAt && !Number.isNaN(resetsAt.getTime())
+                  ? t('composer.usage.resetsAt', {
+                    defaultValue: 'resets {{time}}',
+                    time: resetsAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false }),
+                  })
+                  : ''}
+              />
+            );
+          })()}
+          {planUsage?.sevenDay && (() => {
+            const window = planUsage.sevenDay;
+            const elapsedPercent = getWindowElapsedPercent(window, SEVEN_DAY_WINDOW_MS, openedAt);
+            return (
+              <UsageRow
+                label={t('composer.usage.sevenDay', { defaultValue: '7-day limit' })}
+                value={`${Math.round(window.utilization)}%`}
+                valueClassName={getPlanUsageToneClass(window.utilization, elapsedPercent)}
+                detail={elapsedPercent === null
+                  ? ''
+                  : t('composer.usage.elapsed', { defaultValue: '{{percent}}% elapsed', percent: Math.round(elapsedPercent) })}
+              />
+            );
+          })()}
+          {onShowDetails && (
+            <>
+              <ComposerMenuSeparator />
+              <ComposerMenuItem
+                role="menuitem"
+                label={t('composer.usage.details', { defaultValue: 'Token breakdown' })}
+                isSelected={false}
+                onSelect={() => {
+                  setIsOpen(false);
+                  onShowDetails();
+                }}
+                trailing={<ChevronRight className="h-3.5 w-3.5 text-muted-foreground" />}
+                className="text-muted-foreground"
+              />
+            </>
+          )}
+        </ComposerMenuSurface>,
+        document.body,
+      )}
+    </>
+  );
+}
+
 /**
  * Rendered by chat's ChatComposer to show the session's context-window usage
- * and open the detailed token breakdown on click.
+ * and open the detailed token breakdown on click — directly on desktop, or
+ * through a usage popover on phones.
  */
-function TokenUsageSummary({ usage, onClick }: TokenUsageSummaryProps) {
+function TokenUsageSummary({ usage, onClick, layout = 'button', planUsage = null }: TokenUsageSummaryProps) {
   const { t } = useTranslation();
   const breakdown =
     usage?.breakdown && typeof usage.breakdown === 'object'
@@ -46,6 +234,17 @@ function TokenUsageSummary({ usage, onClick }: TokenUsageSummaryProps) {
   const inputTokens = readUsageNumber(usage?.inputTokens ?? breakdown?.input);
   const outputTokens = readUsageNumber(usage?.outputTokens ?? breakdown?.output);
   const usedTokens = readUsageNumber(usage?.used) || inputTokens + outputTokens;
+
+  if (layout === 'menu') {
+    return (
+      <TokenUsageMenu
+        usedTokens={usedTokens}
+        totalTokens={readUsageNumber(usage?.total)}
+        onShowDetails={onClick}
+        planUsage={planUsage}
+      />
+    );
+  }
 
   return (
     <button

@@ -5,10 +5,10 @@ import { cn } from '@/shared/utils';
 import type { ComposerMenuAnchor } from '@/shared/types';
 
 /**
- * Shared shell for the composer popovers (model/effort and permissions) so both
- * menus share one surface, one heading style and one row style.
+ * Shared shell for the composer popovers so they share one surface, one heading
+ * style and one row style.
  *
- * Used by chat's ComposerModelMenu and ComposerPermissionMenu.
+ * Used by chat's ComposerModelMenu, ComposerPermissionMenu, ComposerToolsMenu and ComposerUsageMenu.
  */
 export function ComposerMenuSurface({
   anchor,
@@ -29,6 +29,7 @@ export function ComposerMenuSurface({
       className="fixed z-[100] min-w-48 overflow-y-auto overscroll-contain rounded-xl border border-border bg-popover p-1 text-popover-foreground shadow-xl"
       style={{
         right: anchor.right,
+        left: anchor.left,
         bottom: anchor.bottom,
         maxHeight: anchor.maxHeight,
         maxWidth: anchor.maxWidth,

@@ -291,6 +291,17 @@
       "title": "正在取代先前的訊息",
       "filesNotReverted": "已修改的檔案不會還原",
       "cancel": "取消"
+    },
+    "toolsMenu": "更多工具",
+    "usage": {
+      "heading": "用量",
+      "context": "上下文",
+      "contextShort": "ctx",
+      "details": "Token 明細",
+      "fiveHour": "5 小時限額",
+      "sevenDay": "7 天限額",
+      "resetsAt": "{{time}} 重置",
+      "elapsed": "已過 {{percent}}%"
     }
   },
   "export": {

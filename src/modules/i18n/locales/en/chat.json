@@ -229,6 +229,17 @@
       "memory": "Open CLAUDE.md memory file for editing",
       "config": "Open settings and configuration",
       "status": "Show system status and version information"
+    },
+    "toolsMenu": "More tools",
+    "usage": {
+      "heading": "Usage",
+      "context": "Context",
+      "contextShort": "ctx",
+      "details": "Token breakdown",
+      "fiveHour": "5-hour limit",
+      "sevenDay": "7-day limit",
+      "resetsAt": "resets {{time}}",
+      "elapsed": "{{percent}}% elapsed"
     }
   },
   "providerSelection": {

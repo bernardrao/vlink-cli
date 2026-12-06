@@ -15,7 +15,7 @@ import { EraserIcon, PaperclipIcon, MessageSquareIcon, XIcon, Loader2, PencilIco
 import { useVoiceInput } from '@/modules/chat/hooks/useVoiceInput';
 import { useVoiceAvailable } from '@/modules/chat/hooks/useVoiceAvailable';
 import { MCP_ELICITATION_TOOL_NAME } from '@/shared/constants';
-import type { AttachmentRejection, BackgroundSendChoice, BackgroundSendPrompt, PendingSteer, QueuedDraft, ScheduledMessage, SlashCommand,SessionActivity,PendingPermissionRequest,PermissionMode,ProviderModelOption } from '@/shared/types';
+import type { AttachmentRejection, ClaudePlanUsage, BackgroundSendChoice, BackgroundSendPrompt, PendingSteer, QueuedDraft, ScheduledMessage, SlashCommand,SessionActivity,PendingPermissionRequest,PermissionMode,ProviderModelOption } from '@/shared/types';
 import {
   PromptInput,
   PromptInputHeader,
@@ -41,6 +41,7 @@ import { ScheduledMessageList } from '@/modules/chat/composer/ScheduledMessageLi
 import ComposerModelMenu from '@/modules/chat/composer/ComposerModelMenu';
 import ComposerPermissionMenu from '@/modules/chat/composer/ComposerPermissionMenu';
 import ComposerSendMenu from '@/modules/chat/composer/ComposerSendMenu';
+import ComposerToolsMenu from '@/modules/chat/composer/ComposerToolsMenu';
 
 type MentionableFile = {
   name: string;
@@ -78,6 +79,14 @@ type ChatComposerProps = {
   onShowTokenUsage: () => void;
   /** Clears the session's context; absent when the session cannot be cleared. */
   onClearContext?: () => void;
+  /**
+   * Whether the phone footer shows the context-usage popover (the CLI status
+   * line's ctx reading) in place of the plain token count. Claude sessions only;
+   * other providers keep the plain count.
+   */
+  showUsageMenu?: boolean;
+  /** The account's Claude 5h / 7d plan usage, listed in the usage popover; null until a Claude turn reports it. */
+  planUsage?: ClaudePlanUsage | null;
   slashCommandsCount: number;
   onToggleCommandMenu: () => void;
   hasInput: boolean;
@@ -166,6 +175,8 @@ export default function ChatComposer({
   modelsLoading,
   tokenBudget,
   onClearContext,
+  showUsageMenu = false,
+  planUsage = null,
   onShowTokenUsage,
   slashCommandsCount,
   onToggleCommandMenu,
@@ -494,56 +505,84 @@ export default function ChatComposer({
 
         <PromptInputFooter className="flex-wrap gap-y-1">
           <PromptInputTools className="min-w-0">
-            <PromptInputButton
-              tooltip={{ content: t('input.attachFiles') }}
-              onClick={openAttachmentPicker}
-              aria-label={t('input.attachFiles')}
-            >
-              <PaperclipIcon />
-            </PromptInputButton>
+            {/* Phones: the tool buttons collapse into one popover so the footer
+                fits on a single row. md matches useDeviceSettings' 768px cut-off. */}
+            <ComposerToolsMenu
+              className="md:hidden"
+              onAttachFiles={openAttachmentPicker}
+              onClearContext={onClearContext}
+              isClearContextDisabled={isLoading}
+              onToggleCommandMenu={onToggleCommandMenu}
+              slashCommandsCount={slashCommandsCount}
+              onClearInput={hasInput ? onClearInput : undefined}
+            />
+
+            {/* `contents` keeps the buttons as direct flex items on desktop; a
+                wrapper per button would leave Tooltip's empty box in the gap. */}
+            <div className="hidden md:contents">
+              <PromptInputButton
+                tooltip={{ content: t('input.attachFiles') }}
+                onClick={openAttachmentPicker}
+                aria-label={t('input.attachFiles')}
+              >
+                <PaperclipIcon />
+              </PromptInputButton>
+            </div>
 
             {onVoiceTranscript && voiceAvailable && (
               <VoiceInputButton state={voiceState} onToggle={voiceToggle} errorMsg={voiceError} />
             )}
 
-            <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />
-
-            {onClearContext && (
-              <PromptInputButton
-                tooltip={{ content: t('misc.clearContext') }}
-                onClick={onClearContext}
-                // A running turn is still writing to the context being cleared.
-                disabled={isLoading}
-                aria-label={t('misc.clearContext')}
-              >
-                <EraserIcon />
-              </PromptInputButton>
+            {showUsageMenu ? (
+              <>
+                <div className="contents md:hidden">
+                  <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} layout="menu" planUsage={planUsage} />
+                </div>
+                <div className="hidden md:contents">
+                  <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />
+                </div>
+              </>
+            ) : (
+              <TokenUsageSummary usage={tokenBudget} onClick={onShowTokenUsage} />
             )}
 
-            <PromptInputButton
-              tooltip={{ content: t('input.showAllCommands') }}
-              onClick={onToggleCommandMenu}
-              className="relative"
-            >
-              <MessageSquareIcon />
-              {slashCommandsCount > 0 && (
-                <span
-                  className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground"
+            <div className="hidden md:contents">
+              {onClearContext && (
+                <PromptInputButton
+                  tooltip={{ content: t('misc.clearContext') }}
+                  onClick={onClearContext}
+                  // A running turn is still writing to the context being cleared.
+                  disabled={isLoading}
+                  aria-label={t('misc.clearContext')}
                 >
-                  {slashCommandsCount}
-                </span>
+                  <EraserIcon />
+                </PromptInputButton>
               )}
-            </PromptInputButton>
 
-            {hasInput && (
               <PromptInputButton
-                tooltip={{ content: t('input.clearInput', { defaultValue: 'Clear input' }) }}
-                onClick={onClearInput}
-                className="hidden sm:flex"
+                tooltip={{ content: t('input.showAllCommands') }}
+                onClick={onToggleCommandMenu}
+                className="relative"
               >
-                <XIcon />
+                <MessageSquareIcon />
+                {slashCommandsCount > 0 && (
+                  <span
+                    className="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full bg-primary text-[10px] font-bold text-primary-foreground"
+                  >
+                    {slashCommandsCount}
+                  </span>
+                )}
               </PromptInputButton>
-            )}
+
+              {hasInput && (
+                <PromptInputButton
+                  tooltip={{ content: t('input.clearInput', { defaultValue: 'Clear input' }) }}
+                  onClick={onClearInput}
+                >
+                  <XIcon />
+                </PromptInputButton>
+              )}
+            </div>
 
           </PromptInputTools>
 
